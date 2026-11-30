@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { parseVideoSummary, stepAuto, type AutoState } from "./autoTune";
+import { busySoftware, parseVideoSummary, stepAuto, type AutoState } from "./autoTune";
 import type { Tuning } from "./capture";
 
 /**
@@ -29,8 +29,10 @@ export function useAutoTune(enabled: boolean, videoSummary: string | null, tunin
       applyRef.current(
         next.tuning,
         next.tuning === "motion"
-          ? `link is slow (bandwidth-limited, ${sample.fps}fps)`
-          : "link has been healthy for a while",
+          ? busySoftware(sample)
+            ? `fast-moving picture (${sample.captured}fps captured) on a software encoder; 720p keeps it smooth`
+            : `link is slow (bandwidth-limited, ${sample.fps}fps)`
+          : "link healthy and picture calm for a while",
       );
     }
   }, [videoSummary]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -30,7 +30,7 @@ export function ShareSettings({
             className={auto ? "active" : ""}
             onClick={onAuto}
             aria-pressed={auto}
-            title="Sharp text, switching to smooth video while the connection is slow"
+            title="Sharp text; switches to smooth video when the connection is slow or the picture moves a lot (games, video)"
           >
             Auto{auto && <span className="auto-pick"> · {TUNING_NAME[tuning]}</span>}
           </button>

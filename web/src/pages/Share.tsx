@@ -123,7 +123,12 @@ export function Share() {
       const live = track?.readyState === "live" && !track.muted;
       const fps = Math.round(frames / 5);
       frames = 0;
-      setPreviewFps(rvfc ? `${fps}fps shown${video.paused ? " · paused" : ""}${document.hidden ? " · tab hidden" : ""}` : video.paused ? "paused" : "playing");
+      // Size and readiness too: frames "shown" while it looks black points at drawing
+      // (GPU/compositing), not at a stalled element.
+      setPreviewFps(
+        `${rvfc ? `${fps}fps shown` : video.paused ? "paused" : "playing"} · ${video.videoWidth}×${video.videoHeight} · ready ${video.readyState}` +
+          `${video.paused ? " · paused" : ""}${document.hidden ? " · tab hidden" : ""}${track?.muted ? " · capture muted" : ""}`,
+      );
       // A hidden tab draws nothing by design; only act when someone could see it.
       const dead = live && !document.hidden && (video.paused || (rvfc && fps === 0));
       if (dead && !stalled) {
@@ -321,7 +326,7 @@ export function Share() {
 
   function chooseAuto() {
     setAutoTune(true);
-    log("auto tuning on: Text, switching to Video while the link is slow");
+    log("auto tuning on: Text, switching to Video while the link is slow or a fast-moving picture is CPU-encoded");
   }
 
   async function changeTuning(next: Tuning) {
