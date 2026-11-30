@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { generateCode, isValidCode, normalizeCode } from "../lib/code";
 import { createBooster, type Booster } from "../lib/audio";
 import { Receiver, stateText, type PeerState } from "../lib/session";
@@ -17,6 +17,10 @@ import { isFirefox } from "../lib/capture";
 import { VoiceControls } from "../components/VoiceControls";
 import { useVoiceChat } from "../lib/useVoiceChat";
 import { readName, saveName } from "../lib/prefs";
+import { StreamChat } from "../components/StreamChat";
+import { DropClient, DropError } from "../lib/drop/client";
+import { fromBase64Url } from "../lib/drop/crypto";
+import { deviceName } from "../lib/drop/useDrop";
 
 export function View() {
   const params = new URLSearchParams(location.search);
@@ -38,6 +42,12 @@ export function View() {
   const [lines, log] = useLog();
   const [name, setName] = useState(readName);
   const voice = useVoiceChat(log);
+  // Stream chat: joined when an offer brings its secret (admitted viewers only).
+  const [chat, setChat] = useState<{ client: DropClient; n: number } | null>(null);
+  const [chatOpen, setChatOpen] = useState(true);
+  const [chatCount, setChatCount] = useState(0);
+  const [chatSeen, setChatSeen] = useState(0);
+  const chatRef = useRef<{ key: string; ended: boolean; joining: boolean } | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   // Sound plays through its own element, started from the Unmute press. TV and Android
@@ -96,6 +106,7 @@ export function View() {
       },
       onVoiceTrack: voice.onVoiceTrack,
       onScreenAudio: setSharerSound,
+      onDrop: (key) => void joinChat(code, key),
     }, { name });
     voice.bind(receiver);
     receiver.start();
@@ -107,15 +118,50 @@ export function View() {
     setName(next);
     saveName(next);
     receiverRef.current?.setName(next);
+    chat?.client.setName(next || deviceName());
+  }
+
+  // Every offer carries the chat secret; join once per secret, and again after a chat
+  // ended (the sharer stopped, then shared again). The sharer may still be creating the
+  // session when the first offer lands, so "gone" is retried briefly.
+  async function joinChat(code: string, key: string) {
+    const current = chatRef.current;
+    if (current && current.key === key && (current.joining || !current.ended)) return;
+    const attempt = { key, ended: false, joining: true };
+    chatRef.current = attempt;
+    for (let i = 0; i < 4; i++) {
+      try {
+        const client = await DropClient.join("s", code, fromBase64Url(key), readName() || deviceName());
+        if (chatRef.current !== attempt) return client.close();
+        attempt.joining = false;
+        setChat((c) => ({ client, n: (c?.n ?? 0) + 1 }));
+        setChatSeen(0);
+        log("chat: joined");
+        return;
+      } catch (err) {
+        if (!(err instanceof DropError && err.code === "gone")) {
+          log(`chat: unavailable (${err instanceof Error ? err.message : String(err)})`);
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+    if (chatRef.current === attempt) chatRef.current = null;
   }
 
   function leave() {
+    chatRef.current = null;
+    setChat(null);
     voice.bind(null);
     receiverRef.current?.stop();
     receiverRef.current = null;
     setJoinedCode(null);
     setState("waiting");
   }
+
+  const markChatEnded = useCallback(() => {
+    if (chatRef.current) chatRef.current.ended = true;
+  }, []);
 
   function exit() {
     leave();
@@ -190,6 +236,20 @@ export function View() {
         </div>
         <div className="btn-row">
           <NameChip name={name} onChange={changeName} />
+          {chat && (
+            <button
+              className={`btn btn-ghost ${chatOpen ? "is-on" : ""}`}
+              onClick={() => {
+                setChatOpen((o) => !o);
+                setChatSeen(chatCount);
+              }}
+              aria-pressed={chatOpen}
+              title={chatOpen ? "Hide chat" : "Show chat"}
+            >
+              <Icon name="chat" size={16} /> <span className="btn-label">Chat</span>
+              {!chatOpen && chatCount > chatSeen && <span className="badge-count">{chatCount - chatSeen}</span>}
+            </button>
+          )}
           {voice.available && <VoiceControls voice={voice} who="the sharer" />}
           <button className="btn btn-ghost" onClick={() => receiverRef.current?.retry()} title="Rejoin the room">
             <Icon name="refresh" size={16} /> <span className="btn-label">Reconnect</span>
@@ -200,6 +260,8 @@ export function View() {
         </div>
       </div>
 
+      <div className={`watch-layout ${chat && chatOpen ? "has-chat" : ""}`}>
+      <div className="watch-main">
       {/* While the code shows, CSS hides the player that follows it (it stays mounted to receive the stream). */}
       {showTvCode && <TvCode code={joinedCode} connecting={state === "connecting"} />}
       <Player
@@ -228,6 +290,20 @@ export function View() {
         micOn={voice.micOn}
         onToggleMic={voice.available ? () => void voice.toggleMic() : undefined}
       />
+      </div>
+      {chat && (
+        <aside className="watch-chat" hidden={!chatOpen}>
+          <StreamChat
+            key={chat.n}
+            client={chat.client}
+            who="viewer"
+            log={log}
+            onEnded={markChatEnded}
+            onCount={setChatCount}
+          />
+        </aside>
+      )}
+      </div>
       <audio ref={audioRef} />
 
       {hasVideo && !hasAudio && (

@@ -53,7 +53,7 @@ export function buildReport({ lines, stats, note }: ReportInput) {
     createdAt: new Date().toISOString(),
     pageLoadedAt: loadedAt,
     page: location.pathname,
-    room: params.get("code") ?? "",
+    room: params.get("code") ?? params.get("c") ?? "",
     note: note.trim(),
     stats: Object.fromEntries(stats.filter((s) => s.value).map((s) => [s.label, s.value])),
     log: lines,

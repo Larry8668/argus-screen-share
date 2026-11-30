@@ -5,6 +5,7 @@ import { webrtcAvailable } from "../lib/peer";
 const NAV = [
   { href: "/share", label: "Share" },
   { href: "/view", label: "Watch" },
+  { href: "/drop", label: "Drop" },
   { href: "/listen", label: "Phone mic" },
 ];
 

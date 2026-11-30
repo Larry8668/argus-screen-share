@@ -49,6 +49,8 @@ export interface ReceiverHandlers extends SessionHandlers {
   onPeerGone?: () => void;
   /** Whether the sharer is sending screen sound right now (changes when they switch source). */
   onScreenAudio?: (on: boolean) => void;
+  /** The stream chat secret arrived with an offer (only admitted viewers get one). */
+  onDrop?: (key: string) => void;
 }
 
 /** One viewer as the sharer sees it. */
@@ -250,6 +252,8 @@ export interface SenderOptions {
   voice?: boolean;
   /** Ask the page before letting each viewer in. */
   private?: boolean;
+  /** Stream chat secret (base64url) handed to each viewer inside its offer. */
+  drop?: string;
 }
 
 export class Sender extends Session {
@@ -259,6 +263,7 @@ export class Sender extends Session {
   private readonly mediaStream = new MediaStream();
   private readonly senderHandlers: SenderHandlers;
   private readonly withVoice: boolean;
+  private dropKey: string | undefined;
   // A stream of its own for the voice track, so it never shares an msid with the screen.
   private readonly voiceStream = new MediaStream();
   private readonly viewers = new Map<string, Viewer>();
@@ -275,6 +280,7 @@ export class Sender extends Session {
     this.senderHandlers = handlers;
     this.withVoice = options.voice ?? false;
     this.privateRoom = options.private ?? false;
+    this.dropKey = options.drop;
   }
 
   protected calls(): Call[] {
@@ -370,6 +376,19 @@ export class Sender extends Session {
       return this.update();
     }
     await this.offer(peer);
+  }
+
+  /**
+   * Stream chat started (key) or stopped (undefined). Every later offer carries the key;
+   * viewers already in a call get it now. Viewers still in a private room's lobby have no
+   * call, so they get it with their offer once let in.
+   */
+  setDrop(key: string | undefined): void {
+    this.dropKey = key;
+    if (!key) return;
+    for (const [peer, viewer] of this.viewers) {
+      if (viewer.call && !viewer.pending) this.send({ type: "drop", to: peer, key });
+    }
   }
 
   /** Private room: let a knocking viewer in. Remembered for this room in this tab. */
@@ -505,6 +524,7 @@ export class Sender extends Session {
       screenAudio: !!audio,
       // Firefox's H.264 encoder (software OpenH264) adapts badly to the network; let it use VP8.
       preferH264: !isFirefox(),
+      drop: this.dropKey,
     });
     log("offer sent");
     this.update();
@@ -684,6 +704,10 @@ export class Receiver extends Session {
       case "offer":
         await this.answer(message.id, message.sdp, message.voiceMid, message.preferH264 !== false);
         this.receiverHandlers.onScreenAudio?.(message.screenAudio !== false);
+        if (typeof message.drop === "string" && message.drop) this.receiverHandlers.onDrop?.(message.drop);
+        break;
+      case "drop":
+        if (message.key) this.receiverHandlers.onDrop?.(message.key);
         break;
       case "source":
         this.log(`sharer switched source; sound ${message.screenAudio ? "on" : "off"}`);

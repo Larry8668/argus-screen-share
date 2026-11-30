@@ -4,10 +4,13 @@
 // - /api/room/:code/ws     → WebSocket upgrade, routed to the room's Durable Object
 // - POST /api/report       → store a diagnostics report (ReportsDO), returns its id
 // - GET /api/reports[/:id] → read reports; needs "Authorization: Bearer <REPORTS_TOKEN>"
+// - /api/drop/:scope/:code… → Drop sessions (DropDO), see worker/drop.ts
 // - everything else        → static assets; unknown paths fall back to index.html so
 //                            the React app can own routes like /share and /view.
 export { RoomDO } from "./room.js";
 export { ReportsDO } from "./reports.js";
+export { DropDO } from "./drop.js";
+export { DropLedgerDO } from "./drop-ledger.js";
 import { MAX_REPORT_BYTES } from "./reports.js";
 
 const ROOM_CODE = /^[A-Z0-9]{6}$/;
@@ -28,6 +31,8 @@ function iceServers(env: TurnEnv): IceServer[] {
   return [STUN, { urls, username: TURN_USERNAME, credential: TURN_CREDENTIAL }];
 }
 const ROOM_WS = /^\/api\/room\/([^/]+)\/ws$/;
+// scope: d = standalone /drop, s = a stream's chat. The two never share an object.
+const DROP = /^\/api\/drop\/([ds])\/([^/]+)(\/.*)?$/;
 const REPORT_ID = /^\/api\/reports\/(R-[A-Z0-9]{6})$/;
 
 type ReportsEnv = { REPORTS_TOKEN?: string };
@@ -103,6 +108,14 @@ export default {
         }
         const stub = env.ROOM.get(env.ROOM.idFromName(code));
         return stub.fetch(request);
+      }
+
+      const dropMatch = DROP.exec(url.pathname);
+      if (dropMatch) {
+        const [, scope, code] = dropMatch;
+        if (!ROOM_CODE.test(code)) return Response.json({ error: "code must be 6 letters or digits" }, { status: 400 });
+        // Passed through whole so request bodies stream to the object (Worker CPU stays tiny).
+        return env.DROP.get(env.DROP.idFromName(`${scope}:${code}`)).fetch(request);
       }
 
       return Response.json({ error: "not found" }, { status: 404 });
