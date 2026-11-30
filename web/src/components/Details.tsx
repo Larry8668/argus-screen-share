@@ -64,6 +64,15 @@ export function Details({ stats = [], lines }: { stats?: StatLine[]; lines: stri
             <p className="ok-box">
               <Icon name="check" size={16} /> Sent. Report ID <strong className="code-inline">{send.id}</strong>
               <CopyButton text={send.id} label="Copy ID" />
+              <button
+                className="btn btn-ghost"
+                onClick={() => {
+                  setNote("");
+                  setSend({ kind: "idle" });
+                }}
+              >
+                Send another
+              </button>
             </p>
           ) : (
             <>

@@ -102,6 +102,46 @@ export function Share() {
     if (previewRef.current) previewRef.current.srcObject = captured;
   }, [captured]);
 
+  // Preview watchdog. Viewers can be fine while the local preview is black (Chrome pausing
+  // or starving the <video>, e.g. behind a fullscreen game). Count frames actually drawn
+  // every 5 s; if none while the capture is live, log it and restart the preview.
+  const [previewFps, setPreviewFps] = useState<string | null>(null);
+  useEffect(() => {
+    const video = previewRef.current;
+    if (!video || !captured) return;
+    let frames = 0;
+    let stalled = false;
+    const rvfc = typeof video.requestVideoFrameCallback === "function";
+    let handle = 0;
+    const count = () => {
+      frames++;
+      handle = video.requestVideoFrameCallback(count);
+    };
+    if (rvfc) handle = video.requestVideoFrameCallback(count);
+    const timer = window.setInterval(() => {
+      const track = captured.getVideoTracks()[0];
+      const live = track?.readyState === "live" && !track.muted;
+      const fps = Math.round(frames / 5);
+      frames = 0;
+      setPreviewFps(rvfc ? `${fps}fps shown${video.paused ? " · paused" : ""}${document.hidden ? " · tab hidden" : ""}` : video.paused ? "paused" : "playing");
+      // A hidden tab draws nothing by design; only act when someone could see it.
+      const dead = live && !document.hidden && (video.paused || (rvfc && fps === 0));
+      if (dead && !stalled) {
+        log(`preview: stalled (${video.paused ? "paused" : "no frames drawn"}, ${video.videoWidth}×${video.videoHeight}); restarting it. Viewers aren't affected.`);
+        video.srcObject = null;
+        video.srcObject = captured;
+        void video.play().catch((err: Error) => log(`preview: play refused: ${err.name}`));
+      } else if (!dead && stalled) {
+        log("preview: showing frames again");
+      }
+      stalled = dead;
+    }, 5000);
+    return () => {
+      window.clearInterval(timer);
+      if (rvfc) video.cancelVideoFrameCallback(handle);
+    };
+  }, [captured, log]);
+
   // Ask the browser for a screen/camera. null = cancelled or unavailable (already logged).
   async function capture(chosen: Source): Promise<MediaStream | null> {
     if (!canCapture(chosen)) {
@@ -363,6 +403,7 @@ export function Share() {
     { label: "Path", value: pairInfo },
     { label: "Video", value: videoInfo },
     { label: "Audio", value: audioInfo },
+    { label: "Preview", value: phase === "sharing" ? previewFps : null },
     ...(viewers.length > 1 ? [{ label: "Viewers", value: `${viewers.filter((v) => v.status === "connected").length} watching` }] : []),
     ...(viewers.length > 1
       ? viewers.map((v) => ({
