@@ -31,7 +31,7 @@
 - **Private rooms**: viewers give a name and wait for you to let them in.
 - **Phone as a mic** for a computer without one.
 - **Drop**: send text, links and files (up to 25 MB) between any devices, encrypted, gone
-  when time's up. Every screen share also gets a chat built on it.
+  when time's up. Screen shares can start a chat built on it.
 - Zoom, fit/fill, rotate (phones), picture-in-picture, volume boost to 300%, data saver,
   installable as an app.
 
@@ -100,8 +100,9 @@
 | **Passcode** | Code + passcode | The key is derived from the passcode (PBKDF2, 200,000 rounds). |
 | **Open** | Code only | Anyone who has the code can read it. Fine for sending a link to yourself. |
 
-While sharing a screen, the **Chat** panel works the same way for the sharer and everyone
-let in. It ends, and is deleted, when the share stops.
+While sharing a screen, **Start chat** opens the same thing as a chat for the sharer and
+everyone let in. By default it ends, and is deleted, when the share stops; *Customize*
+makes it last 10 minutes, an hour or a day instead, so viewers can still grab files after.
 
 > Items are encrypted in your browser and held on Cloudflare until the session ends, then
 > deleted. The server cannot read them. Open (code-only) sessions and stream chat are

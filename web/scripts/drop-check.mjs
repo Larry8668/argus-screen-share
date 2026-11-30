@@ -57,6 +57,8 @@ function socket(s, token = s.keys.authToken, owner) {
     ws.closed = new Promise((res) => ws.addEventListener("close", (e) => res(e)));
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
+      // Device counts arrive whenever someone joins or leaves; kept aside, checked below.
+      if (m.type === "presence") return void (ws.devices = m.devices);
       const w = waiters.shift();
       if (w) w(m);
       else inbox.push(m);
@@ -162,6 +164,8 @@ check("text decrypts on the other side", opened?.t === "hello https://example.co
 const late = await socket(A);
 const lateState = await late.next();
 check("late joiner gets the text in state", lateState?.items?.some((i) => i.id === textId));
+await sleep(300);
+check("presence counts signed-in devices (3)", s1.devices === 3 && late.devices === 3, `${s1.devices} ${late.devices}`);
 const big = "A".repeat(4 * 6000); // 18000 bytes decoded > 16 KiB
 s1.send(JSON.stringify({ type: "post", id: newItemId(), body: big }));
 const bigErr = await s1.next();

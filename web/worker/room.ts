@@ -31,7 +31,8 @@ const CLOSE_SILENT = 4002;
 // is a dead link (sleeping laptop, dropped Wi-Fi) the runtime hasn't noticed yet.
 const SILENT_AFTER_MS = 120_000;
 
-const ACCEPTED_TYPES = new Set(["offer", "answer", "ice", "bye", "stats", "knock", "lobby", "admit", "deny", "source"]);
+// "drop": sharer → one admitted viewer, the stream chat's secret when the chat starts mid-share.
+const ACCEPTED_TYPES = new Set(["offer", "answer", "ice", "bye", "stats", "knock", "lobby", "admit", "deny", "source", "drop"]);
 const PEER_ID = /^[a-z0-9]{8,16}$/;
 const MAX_NAME = 40;
 

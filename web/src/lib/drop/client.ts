@@ -48,7 +48,10 @@ export type DropItem = {
   broken?: boolean;
 };
 
-export type SessionInfo = { expiresAt: number; live: boolean; owner: boolean; bytes: number };
+/** Someone connected right now. Names are encrypted in transit like everything else. */
+export type Person = { id: string; name: string; me: boolean; owner: boolean };
+
+export type SessionInfo = { createdAt: number; expiresAt: number; live: boolean; owner: boolean; bytes: number };
 
 export type DropStatus = "connecting" | "open" | "reconnecting" | "ended" | "auth-failed" | "rate-limited" | "full";
 
@@ -94,6 +97,8 @@ export type DropEvents = {
   onItem?: (item: DropItem, sessionBytes: number) => void;
   onRemoved?: (id: string, sessionBytes: number) => void;
   onEnded?: (reason: "expired" | "closed") => void;
+  /** Devices connected to the session right now (this one included). */
+  onPresence?: (devices: number, people: Person[]) => void;
   onStatus?: (status: DropStatus) => void;
   /** Server-side refusal of a text post (too long, session full). */
   onPostError?: (id: string, error: DropError) => void;
@@ -123,6 +128,9 @@ export class DropClient {
   /** Text posts sent but not yet echoed back; resent after a reconnect (the server dedups by id). */
   private readonly pending = new Map<string, string>();
   private queue: Promise<void> = Promise.resolve();
+  /** This socket's id in presence lists (from the server's "state"). */
+  private sid = "";
+  private whoTimer: number | undefined;
   private readonly onOnline = () => {
     if (this.stopped || this.ws) return;
     window.clearTimeout(this.retryTimer);
@@ -178,6 +186,16 @@ export class DropClient {
 
   setName(name: string): void {
     this.name = name;
+    // Tell the others (their "here now" list), once typing pauses.
+    window.clearTimeout(this.whoTimer);
+    this.whoTimer = window.setTimeout(() => {
+      const ws = this.ws;
+      if (ws?.readyState === WebSocket.OPEN) void this.sealedName().then((who) => ws.send(JSON.stringify({ type: "who", who })));
+    }, 500);
+  }
+
+  private sealedName(): Promise<string> {
+    return sealJson(this.keys.encKey, { n: this.name });
   }
 
   connect(events: DropEvents): void {
@@ -192,8 +210,12 @@ export class DropClient {
     window.removeEventListener("online", this.onOnline);
     window.clearInterval(this.pingTimer);
     window.clearTimeout(this.retryTimer);
-    if (this.ws && this.ws.readyState <= WebSocket.OPEN) this.ws.close(1000, "done");
+    const ws = this.ws;
     this.ws = null;
+    if (ws) {
+      ws.onopen = ws.onmessage = ws.onclose = null;
+      if (ws.readyState <= WebSocket.OPEN) ws.close(1000, "done");
+    }
   }
 
   // ---------- socket ----------
@@ -204,7 +226,9 @@ export class DropClient {
     const ws = new WebSocket(`${proto}://${location.host}${this.base}/ws`);
     this.ws = ws;
     ws.onopen = () => {
-      ws.send(JSON.stringify({ type: "auth", token: this.keys.authToken, owner: this.ownerToken ?? undefined }));
+      void this.sealedName().then((who) =>
+        ws.send(JSON.stringify({ type: "auth", token: this.keys.authToken, owner: this.ownerToken ?? undefined, who })),
+      );
       this.awaitingPong = false;
       this.pingTimer = window.setInterval(() => {
         if (ws.readyState !== WebSocket.OPEN) return;
@@ -226,8 +250,11 @@ export class DropClient {
       this.queue = this.queue.then(() => this.handle(ws, msg)).catch((err) => console.warn("drop: message failed", err));
     };
     ws.onclose = (event) => {
+      // A socket this client already let go of (closed, or replaced by a reconnect) must
+      // not trigger another reconnect: that would leave two sockets in the session.
+      if (this.ws !== ws) return;
       window.clearInterval(this.pingTimer);
-      if (this.ws === ws) this.ws = null;
+      this.ws = null;
       if (this.stopped) return;
       if (event.code === CLOSE_EXPIRED || event.code === CLOSE_ENDED) return this.finish(event.code === CLOSE_EXPIRED ? "expired" : "closed");
       if (event.code === CLOSE_AUTH_FAILED) {
@@ -246,10 +273,17 @@ export class DropClient {
     switch (msg.type) {
       case "state": {
         this.attempt = 0;
+        this.sid = String(msg.sid ?? "");
         this.events.onStatus?.("open");
         const raw = msg.items as RawItem[];
         const items = await Promise.all(raw.map((r) => this.decryptItem(r)));
-        const info: SessionInfo = { expiresAt: Number(msg.expiresAt), live: msg.live === true, owner: msg.owner === true, bytes: Number(msg.bytes) };
+        const info: SessionInfo = {
+          createdAt: Number(msg.createdAt) || Date.now(),
+          expiresAt: Number(msg.expiresAt),
+          live: msg.live === true,
+          owner: msg.owner === true,
+          bytes: Number(msg.bytes),
+        };
         this.events.onState?.(info, items);
         for (const id of items.map((i) => i.id)) this.pending.delete(id);
         for (const [id, body] of this.pending) ws.send(JSON.stringify({ type: "post", id, body }));
@@ -259,6 +293,22 @@ export class DropClient {
         const item = await this.decryptItem(msg.item as RawItem);
         this.pending.delete(item.id);
         this.events.onItem?.(item, Number(msg.bytes));
+        break;
+      }
+      case "presence": {
+        const raw = Array.isArray(msg.people) ? (msg.people as { sid?: string; who?: string; owner?: boolean }[]) : [];
+        const people = await Promise.all(
+          raw.map(async (p, i): Promise<Person> => {
+            let name = "";
+            try {
+              if (p.who) name = String((await openJson<{ n?: string }>(this.keys.encKey, p.who)).n ?? "");
+            } catch {
+              // Unreadable name: shown as "Someone".
+            }
+            return { id: p.sid || String(i), name, me: !!p.sid && p.sid === this.sid, owner: p.owner === true };
+          }),
+        );
+        this.events.onPresence?.(Number(msg.devices) || people.length, people);
         break;
       }
       case "removed":

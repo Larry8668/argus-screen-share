@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { generateCode, isValidCode, normalizeCode } from "../lib/code";
 import { canCapture, captureSoundInput, captureStream, noScreenAudioReason, tuneTrack, unavailableReason, type Source, type Tuning } from "../lib/capture";
 import { Sender, stateText, type PeerState } from "../lib/session";
@@ -23,11 +23,13 @@ import { restrictOwnAudioSupported } from "../lib/voice";
 import { readPrivate, savePrivate } from "../lib/prefs";
 import type { ViewerInfo } from "../lib/session";
 import { SoundInput } from "../components/SoundInput";
-import { StreamChat } from "../components/StreamChat";
-import { DropClient, readSession, secretKey, writeSession } from "../lib/drop/client";
+import { ChatStarter, StreamChat, type ChatLifetime } from "../components/StreamChat";
+import { DropClient, DropError, clearStored, readSession, secretKey, writeSession } from "../lib/drop/client";
 import { fromBase64Url, randomSecret, toBase64Url } from "../lib/drop/crypto";
 
 type Phase = "idle" | "sharing";
+
+const chatLiveKey = (code: string) => `argus.chat.live.${code}`;
 
 // The room code lives in the URL (/share?code=…), so reloading this page keeps the same
 // room and a waiting viewer reconnects by itself once sharing starts again.
@@ -56,7 +58,29 @@ export function Share() {
   const [viewers, setViewers] = useState<ViewerInfo[]>([]);
   const [privateRoom, setPrivateRoom] = useState(readPrivate);
   const voice = useVoiceChat(log);
-  const [chat, setChat] = useState<{ client: DropClient; n: number } | null>(null);
+  // Stream chat: off until the sharer starts it. live = ends when sharing stops.
+  const [chat, setChat] = useState<{ client: DropClient; n: number; live: boolean; key: string } | null>(null);
+  const [chatBusy, setChatBusy] = useState(false);
+  const chatRef = useRef(chat);
+  useEffect(() => {
+    chatRef.current = chat;
+  }, [chat]);
+
+  // After a reload, pick the chat back up if it's still running (the owner token in this
+  // tab restores the right to end it).
+  useEffect(() => {
+    const stored = readSession(secretKey("s", code));
+    if (!stored) return;
+    const live = readSession(chatLiveKey(code)) !== "0";
+    DropClient.join("s", code, fromBase64Url(stored), "Host")
+      .then((client) => {
+        setChat({ client, n: 1, live, key: stored });
+        log("chat: resumed");
+      })
+      .catch((err) => {
+        if (err instanceof DropError && err.code === "gone") clearStored("s", code);
+      });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const previewRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -141,13 +165,6 @@ export function Share() {
     // Screen starts tuned for text; camera is always motion.
     const degradation = await prepare(stream, chosen, "text");
 
-    // The chat's secret rides in every offer, so only admitted viewers can join it. Kept
-    // per tab, so a reload resumes the same chat (within its 60 s grace).
-    const stored = readSession(secretKey("s", code));
-    const chatSecret = stored ? fromBase64Url(stored) : randomSecret();
-    writeSession(secretKey("s", code), toBase64Url(chatSecret));
-    void openChat(chatSecret);
-
     const sender = new Sender(code, stream, {
       log,
       onState: setState,
@@ -156,7 +173,7 @@ export function Share() {
       onAudio: setAudioInfo,
       onViewers: setViewers,
       onVoiceTrack: voice.onVoiceTrack,
-    }, { voice: true, private: privateRoom, drop: toBase64Url(chatSecret) });
+    }, { voice: true, private: privateRoom, drop: chatRef.current?.key });
     await sender.setDegradation(degradation);
     voice.bind(sender);
     // Starting the share was a click, so viewers' voices may play from now on.
@@ -285,20 +302,47 @@ export function Share() {
     senderRef.current?.setPrivate(on);
   }
 
-  async function openChat(secret: Uint8Array<ArrayBuffer>) {
+  // The chat's secret reaches viewers only through the room (offers, or a "drop" message
+  // to viewers already in), so only people let in can join it. Kept per tab for reloads.
+  async function startChat(lifetime: ChatLifetime) {
+    setChatBusy(true);
+    const secret = randomSecret();
+    const key = toBase64Url(secret);
+    const live = lifetime === "live";
     try {
-      const { client } = await DropClient.create("s", code, secret, { live: true }, "Host");
-      setChat((c) => ({ client, n: (c?.n ?? 0) + 1 }));
-      log("chat: open for viewers");
+      const { client } = await DropClient.create("s", code, secret, live ? { live: true } : { ttlSeconds: lifetime }, "Host");
+      writeSession(secretKey("s", code), key);
+      writeSession(chatLiveKey(code), live ? "1" : "0");
+      setChat((c) => ({ client, n: (c?.n ?? 0) + 1, live, key }));
+      senderRef.current?.setDrop(key);
+      log(`chat: started (${live ? "until the stream ends" : `${lifetime / 60} min`})`);
     } catch (err) {
-      log(`chat: couldn't start (${err instanceof Error ? err.message : String(err)}); sharing works without it`);
+      log(`chat: couldn't start (${err instanceof Error ? err.message : String(err)})`);
+    } finally {
+      setChatBusy(false);
     }
   }
 
-  function stop() {
-    // Ending the chat deletes everything in it, for everyone.
-    void chat?.client.end().catch(() => {});
+  // The chat ran out (or ended elsewhere): forget it so "Start chat" comes back.
+  const onChatEnded = useCallback(() => {
+    clearStored("s", code);
     setChat(null);
+    senderRef.current?.setDrop(undefined);
+  }, [code]);
+
+  function endChat() {
+    const current = chatRef.current;
+    if (!current) return;
+    // Deletes everything in it, for everyone.
+    void current.client.end().catch(() => {});
+    setChat(null);
+    senderRef.current?.setDrop(undefined);
+    log("chat: ended");
+  }
+
+  function stop() {
+    // A chat that lasts "until the stream ends" ends here; a timed one keeps running.
+    if (chatRef.current?.live) endChat();
     voice.bind(null);
     setViewers([]);
     senderRef.current?.stop();
@@ -348,6 +392,11 @@ export function Share() {
             )}
           </p>
         </section>
+        {chat && (
+          <div className="idle-chat">
+            <StreamChat key={chat.n} client={chat.client} who="sharer" live={chat.live} log={log} onEnd={endChat} onEnded={onChatEnded} />
+          </div>
+        )}
         <div className="choices">
           <button className="choice" onClick={() => void start("screen")} disabled={!screenOk}>
             <span className="choice-icon"><Icon name="screen" size={26} /></span>
@@ -409,7 +458,11 @@ export function Share() {
               </button>
             </div>
           </div>
-          {chat && <StreamChat key={chat.n} client={chat.client} who="sharer" log={log} />}
+          {chat ? (
+            <StreamChat key={chat.n} client={chat.client} who="sharer" live={chat.live} log={log} onEnd={endChat} onEnded={onChatEnded} />
+          ) : (
+            <ChatStarter onStart={(l) => void startChat(l)} busy={chatBusy} />
+          )}
         </div>
 
         <aside className="share-side">

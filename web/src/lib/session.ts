@@ -263,7 +263,7 @@ export class Sender extends Session {
   private readonly mediaStream = new MediaStream();
   private readonly senderHandlers: SenderHandlers;
   private readonly withVoice: boolean;
-  private readonly dropKey: string | undefined;
+  private dropKey: string | undefined;
   // A stream of its own for the voice track, so it never shares an msid with the screen.
   private readonly voiceStream = new MediaStream();
   private readonly viewers = new Map<string, Viewer>();
@@ -376,6 +376,19 @@ export class Sender extends Session {
       return this.update();
     }
     await this.offer(peer);
+  }
+
+  /**
+   * Stream chat started (key) or stopped (undefined). Every later offer carries the key;
+   * viewers already in a call get it now. Viewers still in a private room's lobby have no
+   * call, so they get it with their offer once let in.
+   */
+  setDrop(key: string | undefined): void {
+    this.dropKey = key;
+    if (!key) return;
+    for (const [peer, viewer] of this.viewers) {
+      if (viewer.call && !viewer.pending) this.send({ type: "drop", to: peer, key });
+    }
   }
 
   /** Private room: let a knocking viewer in. Remembered for this room in this tab. */
@@ -692,6 +705,9 @@ export class Receiver extends Session {
         await this.answer(message.id, message.sdp, message.voiceMid, message.preferH264 !== false);
         this.receiverHandlers.onScreenAudio?.(message.screenAudio !== false);
         if (typeof message.drop === "string" && message.drop) this.receiverHandlers.onDrop?.(message.drop);
+        break;
+      case "drop":
+        if (message.key) this.receiverHandlers.onDrop?.(message.key);
         break;
       case "source":
         this.log(`sharer switched source; sound ${message.screenAudio ? "on" : "off"}`);

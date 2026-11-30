@@ -23,6 +23,8 @@ export type SignalMessage =
   | ({ type: "offer"; id: string; sdp: string; voiceMid?: string; screenAudio?: boolean; preferH264?: boolean; drop?: string } & Routed)
   // Sharer → viewer: what's being shared changed (the call stays up; only tracks swapped).
   | ({ type: "source"; screenAudio: boolean } & Routed)
+  // Sharer → an admitted viewer: the stream chat started mid-share (key = its secret).
+  | ({ type: "drop"; key: string } & Routed)
   | ({ type: "answer"; id: string; sdp: string } & Routed)
   | ({ type: "ice"; id: string; candidate: RTCIceCandidateInit } & Routed)
   | ({ type: "bye" } & Routed)

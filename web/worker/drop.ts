@@ -38,7 +38,9 @@ import {
  * Anything that must survive hibernation (auth failures, deadlines) lives in SQLite.
  */
 
-type Attachment = { authed: boolean; owner: boolean; opened: number };
+// who: the device's display name, encrypted by the browser (opaque here). sid: a random
+// per-socket id so a browser can tell its own entry apart.
+type Attachment = { authed: boolean; owner: boolean; opened: number; who?: string; sid?: string };
 type Item = { id: string; kind: "text" | "file"; created: number; bytes: number; chunks: number; body: string };
 type Meta = {
   authHash: string;
@@ -55,6 +57,7 @@ type Meta = {
 };
 
 const ITEM_ID = /^[A-Za-z0-9_-]{8,32}$/;
+const MAX_WHO = 400; // base64 of a short encrypted name
 const HASH = /^[0-9a-f]{64}$/;
 const NOT_FOUND = { error: "no such session" };
 
@@ -279,15 +282,23 @@ export class DropDO extends DurableObject<Env> {
         return ws.close(CLOSE_AUTH_FAILED, verdict);
       }
       const owner = typeof parsed.owner === "string" && (await this.verify(meta, parsed.owner, "owner")) === "ok";
-      ws.serializeAttachment({ ...att, authed: true, owner } satisfies Attachment);
+      const who = cleanWho(parsed.who);
+      const sid = crypto.randomUUID().slice(0, 8);
+      ws.serializeAttachment({ ...att, authed: true, owner, who, sid } satisfies Attachment);
+      log({ event: "drop-join", scope: meta.scope, code: meta.code, owner, devices: this.activeSockets() });
       if (owner && meta.graceUntil !== null) {
         this.setMeta("graceUntil", null);
         await this.rearm();
       }
-      return send(ws, this.state(owner));
+      send(ws, { ...this.state(owner), sid });
+      return this.presence();
     }
 
     if (parsed.type === "post") return this.postText(ws, meta, parsed);
+    if (parsed.type === "who") {
+      ws.serializeAttachment({ ...att, who: cleanWho(parsed.who) } satisfies Attachment);
+      return this.presence();
+    }
     send(ws, { type: "error", code: "bad-message", message: `unknown message type: ${String(parsed.type)}` });
   }
 
@@ -298,10 +309,23 @@ export class DropDO extends DurableObject<Env> {
       // Already closed.
     }
     await this.ownerLeft(ws);
+    this.presence(ws);
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {
     await this.ownerLeft(ws);
+    this.presence(ws);
+  }
+
+  /** How many devices are in: shown as "3 devices here". `leaving` is a socket on its way out. */
+  private presence(leaving?: WebSocket): void {
+    if (!this.meta()) return;
+    const here = this.ctx.getWebSockets().filter((w) => w !== leaving && w.readyState === WebSocket.OPEN && attachmentOf(w).authed);
+    const people = here.map((w) => {
+      const { sid, who, owner } = attachmentOf(w);
+      return { sid, who, owner };
+    });
+    this.broadcast({ type: "presence", devices: here.length, people }, leaving);
   }
 
   // A live session starts its grace clock when the last owner socket goes.
@@ -321,13 +345,14 @@ export class DropDO extends DurableObject<Env> {
     const items = this.ctx.storage.sql
       .exec<Item>("SELECT id, kind, created, bytes, chunks, body FROM items WHERE complete = 1 ORDER BY created, id")
       .toArray();
-    return { type: "state", expiresAt: meta.expiresAt, live: meta.live === 1, owner, bytes: meta.bytes, items };
+    const createdAt = Number(meta.session.split(":")[2]) || 0;
+    return { type: "state", createdAt, expiresAt: meta.expiresAt, live: meta.live === 1, owner, bytes: meta.bytes, items };
   }
 
-  private broadcast(payload: unknown): void {
+  private broadcast(payload: unknown, except?: WebSocket): void {
     const data = JSON.stringify(payload);
     for (const ws of this.ctx.getWebSockets()) {
-      if (attachmentOf(ws).authed) send(ws, data);
+      if (ws !== except && attachmentOf(ws).authed) send(ws, data);
     }
   }
 
@@ -421,6 +446,8 @@ export class DropDO extends DurableObject<Env> {
       const have = this.ctx.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM chunks WHERE item = ?", id).one().n;
       if (have !== item.chunks) return Response.json({ error: `missing chunks (${have}/${item.chunks})` }, { status: 409 });
       this.ctx.storage.sql.exec("UPDATE items SET complete = 1 WHERE id = ?", id);
+      const m = this.meta();
+      log({ event: "drop-file-done", scope: m?.scope, code: m?.code, kib: Math.round(item.bytes / 1024), chunks: item.chunks });
       const { complete: _, ...rest } = item;
       this.broadcast({ type: "item", item: rest, bytes: this.meta()?.bytes ?? 0 });
     }
@@ -555,6 +582,10 @@ function send(ws: WebSocket, payload: unknown): void {
   } catch {
     // Socket closing; the client resyncs from "state" when it reconnects.
   }
+}
+
+function cleanWho(value: unknown): string | undefined {
+  return typeof value === "string" && value.length <= MAX_WHO && /^[A-Za-z0-9+/]*={0,2}$/.test(value) ? value : undefined;
 }
 
 function bearer(request: Request): string | null {

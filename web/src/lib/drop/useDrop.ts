@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { DropClient, DropError, newItemId, readSession, writeSession, type DropItem, type DropStatus, type SessionInfo } from "./client";
+import { DropClient, DropError, newItemId, readSession, writeSession, type DropItem, type DropStatus, type Person, type SessionInfo } from "./client";
 import { MAX_FILE_BYTES, PREVIEW_MAX_BYTES } from "./limits";
 
 /** A file on its way up: shown in the list right away, with progress and a cancel. */
@@ -11,6 +11,10 @@ export type Transfer = { done: number; total: number; error?: string };
 export type DropView = {
   status: DropStatus;
   info: SessionInfo | null;
+  /** Devices in the session right now. */
+  devices: number;
+  /** Who those devices are (decrypted names), this one marked `me`. */
+  people: Person[];
   items: DropItem[];
   uploads: Upload[];
   pendingTexts: PendingText[];
@@ -44,6 +48,8 @@ export type DropView = {
 export function useDrop(client: DropClient | null, log?: (line: string) => void): DropView {
   const [status, setStatus] = useState<DropStatus>("connecting");
   const [info, setInfo] = useState<SessionInfo | null>(null);
+  const [devices, setDevices] = useState(1);
+  const [people, setPeople] = useState<Person[]>([]);
   const [items, setItems] = useState<DropItem[]>([]);
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [pendingTexts, setPendingTexts] = useState<PendingText[]>([]);
@@ -84,6 +90,9 @@ export function useDrop(client: DropClient | null, log?: (line: string) => void)
         logRef.current?.(`drop: ${s}`);
       },
       onState: (next, list) => {
+        logRef.current?.(
+          `drop: in, ${list.length} item${list.length === 1 ? "" : "s"}, ${formatBytes(next.bytes)}, ${next.live ? "live" : `ends ${new Date(next.expiresAt).toLocaleTimeString()}`}${next.owner ? ", owner" : ""}`,
+        );
         setInfo(next);
         setItems(list);
         const ids = new Set(list.map((i) => i.id));
@@ -104,11 +113,18 @@ export function useDrop(client: DropClient | null, log?: (line: string) => void)
         setItems((list) => list.filter((i) => i.id !== id));
         setInfo((i) => (i ? { ...i, bytes: sessionBytes } : i));
       },
+      onPresence: (n, list) => {
+        setDevices(n);
+        setPeople(list);
+      },
       onEnded: (reason) => {
         setEnded(reason);
         logRef.current?.(`drop: ended (${reason})`);
       },
-      onPostError: (id, err) => setPendingTexts((p) => p.map((t) => (t.id === id ? { ...t, error: err.message } : t))),
+      onPostError: (id, err) => {
+        logRef.current?.(`drop: message refused: ${err.message}`);
+        setPendingTexts((p) => p.map((t) => (t.id === id ? { ...t, error: err.message } : t)));
+      },
     });
     const ctrls = controllers.current;
     return () => {
@@ -137,7 +153,9 @@ export function useDrop(client: DropClient | null, log?: (line: string) => void)
       const job = (async () => {
         setDownloads((d) => ({ ...d, [item.id]: { done: 0, total: item.file!.size } }));
         try {
+          const t0 = performance.now();
           const blob = await client.download(item, (done, total) => setDownloads((d) => ({ ...d, [item.id]: { done, total } })));
+          logRef.current?.(`drop: downloaded ${formatBytes(blob.size)} in ${rate(blob.size, performance.now() - t0)}`);
           const url = URL.createObjectURL(blob);
           keepUrl(item.id, url);
           setDownloads((d) => {
@@ -193,11 +211,14 @@ export function useDrop(client: DropClient | null, log?: (line: string) => void)
         controllers.current.set(id, controller);
         setUploads((u) => [...u, { id, name: file.name, type: file.type, size: file.size, done: 0, localUrl }]);
         logRef.current?.(`drop: uploading a ${formatBytes(file.size)} file`);
+        const t0 = performance.now();
         client
           .sendFile(file, (done) => setUploads((u) => u.map((x) => (x.id === id ? { ...x, done } : x))), controller.signal, id)
+          .then(() => logRef.current?.(`drop: uploaded ${formatBytes(file.size)} in ${rate(file.size, performance.now() - t0)}`))
           .catch((err: unknown) => {
             const e = err instanceof DropError ? err : new DropError("network");
             if (e.code === "aborted") {
+              logRef.current?.("drop: upload cancelled");
               setUploads((u) => u.filter((x) => x.id !== id));
               if (localUrl) URL.revokeObjectURL(localUrl);
             } else {
@@ -249,6 +270,8 @@ export function useDrop(client: DropClient | null, log?: (line: string) => void)
   return {
     status,
     info,
+    devices,
+    people,
     items,
     uploads,
     pendingTexts,
@@ -289,6 +312,11 @@ export function isImage(type: string): boolean {
 
 export function isMedia(type: string): boolean {
   return /^(video|audio)\//i.test(type);
+}
+
+/** "1.2s (2.5 MB/s)" for the log. */
+function rate(bytes: number, ms: number): string {
+  return `${(ms / 1000).toFixed(1)}s (${formatBytes(Math.round(bytes / Math.max(ms / 1000, 0.001)))}/s)`;
 }
 
 export function formatBytes(n: number): string {

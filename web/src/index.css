@@ -436,3 +436,4 @@ select.input { cursor: pointer; }
   background: var(--accent); color: #fff; font-size: .7rem; font-weight: 700; font-variant-numeric: tabular-nums;
 }
 .share-main .drop-panel--chat { height: min(460px, 60dvh); }
+.idle-chat { width: 100%; max-width: 760px; align-self: center; }
