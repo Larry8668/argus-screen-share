@@ -133,6 +133,12 @@ flowchart LR
 - The sharer sends one stream per viewer (a mesh), hence the 4-viewer cap.
 - Codecs: H.264 by default so TVs and phones decode in hardware; VP8 whenever Firefox is
   on either side.
+- Shared sound is tuned for music, not voice. Chrome's call clean-up (echo cancelling,
+  noise suppression, auto gain) is switched off for it, and Opus is raised from its
+  voice default (mono, ~32 kbps) to stereo at 128 kbps by rewriting the viewer's answer
+  (`opusForMusic` in `web/src/lib/peer.ts`). Voice chat keeps the voice settings. Trade-off:
+  on Chrome older than 141, viewers' voices can leak into the shared sound, so use
+  headphones there.
 - Links survive network blips: the room connection reconnects on its own, and a live call
   isn't dropped while it does.
 

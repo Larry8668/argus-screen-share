@@ -255,3 +255,36 @@ export async function describeAudio(pc: RTCPeerConnection, pick: (mid: string | 
 export function webrtcAvailable(): boolean {
   return typeof window.RTCPeerConnection === "function";
 }
+
+/**
+ * Raises Opus in one media section of an SDP from its voice defaults (mono, ~32 kbps)
+ * to stereo at `bps`, with silence suppression (DTX) off. Applied to the viewer's answer
+ * before the sharer sets it: an Opus encoder follows the fmtp line the other side sent,
+ * so this is what makes the sharer's browser encode shared sound in stereo at full rate.
+ */
+export function opusForMusic(sdp: string, mid: string, bps = 128_000): string {
+  const sections = sdp.split(/(?=\r\nm=)/);
+  return sections
+    .map((section) => {
+      if (!section.includes(`\r\na=mid:${mid}\r\n`)) return section;
+      const pt = /a=rtpmap:(\d+) opus\/48000/i.exec(section)?.[1];
+      if (!pt) return section;
+      const wanted: Record<string, string> = { stereo: "1", "sprop-stereo": "1", maxaveragebitrate: String(bps), usedtx: "0", useinbandfec: "1" };
+      const fmtp = new RegExp(`a=fmtp:${pt} ([^\\r\\n]*)`);
+      const match = fmtp.exec(section);
+      if (!match) return section.replace(`a=rtpmap:${pt} `, `a=fmtp:${pt} ${join(wanted)}\r\na=rtpmap:${pt} `);
+      const params: Record<string, string> = {};
+      for (const pair of match[1].split(";")) {
+        const [k, v = ""] = pair.trim().split("=");
+        if (k) params[k] = v;
+      }
+      return section.replace(fmtp, `a=fmtp:${pt} ${join({ ...params, ...wanted })}`);
+    })
+    .join("");
+}
+
+function join(params: Record<string, string>): string {
+  return Object.entries(params)
+    .map(([k, v]) => `${k}=${v}`)
+    .join(";");
+}

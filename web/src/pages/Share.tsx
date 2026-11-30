@@ -103,7 +103,10 @@ export function Share() {
     const audioTracks = stream.getAudioTracks();
     if (audioTracks.length) {
       const audio = audioTracks[0];
+      audio.contentHint = "music";
+      const a = audio.getSettings();
       log(`audio: yes (${audio.label || "system/tab audio"})${audio.muted ? ", but no sound frames yet" : ""}`);
+      log(`audio: ${a.channelCount ?? "?"}ch ${a.sampleRate ?? "?"}Hz, echo cancel ${a.echoCancellation ? "on" : "off"}, noise suppression ${a.noiseSuppression ? "on" : "off"}, auto gain ${a.autoGainControl ? "on" : "off"}`);
       audio.onmute = () => log("audio capture: no sound frames (on macOS: check System Settings → Privacy → Screen & System Audio Recording)");
       audio.onunmute = () => log("audio capture: sound frames flowing");
       const restricted = (audio.getSettings() as MediaTrackSettings & { restrictOwnAudio?: boolean }).restrictOwnAudio;
@@ -186,6 +189,7 @@ export function Share() {
       log(`sound input refused: ${(err as Error).name}: ${(err as Error).message}`);
       return;
     }
+    track.contentHint = "music";
     for (const t of stream.getAudioTracks()) {
       stream.removeTrack(t);
       t.stop();

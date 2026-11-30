@@ -44,8 +44,16 @@ export async function captureStream(source: Source): Promise<MediaStream> {
     // gain on a TV. The browser downscales; aspect ratio is kept.
     return navigator.mediaDevices.getDisplayMedia({
       video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 30, max: 30 } },
-      // restrictOwnAudio: leave this page's own sound (viewers' voices) out of system audio.
-      audio: restrictOwnAudioSupported() ? { restrictOwnAudio: true } : true,
+      audio: {
+        // Chrome runs call-style processing on shared sound by default (echo cancelling,
+        // noise suppression, auto gain), which thins and pumps music and game audio.
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+        channelCount: 2,
+        // Leave this page's own sound (viewers' voices) out of system audio.
+        ...(restrictOwnAudioSupported() ? { restrictOwnAudio: true } : {}),
+      },
       systemAudio: "include",
     } as DisplayMediaStreamOptions);
   }

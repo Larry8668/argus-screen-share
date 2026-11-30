@@ -10,7 +10,7 @@
 
 import { Call, type CallOptions, type CallState } from "./call";
 import { isFirefox } from "./capture";
-import { loadIceServers, preferH264, webrtcAvailable, type Logger } from "./peer";
+import { loadIceServers, opusForMusic, preferH264, webrtcAvailable, type Logger } from "./peer";
 import { Signaling, type Role, type SignalMessage } from "./signaling";
 
 /**
@@ -315,7 +315,8 @@ export class Sender extends Session {
       case "answer": {
         const call = message.from ? this.viewers.get(message.from)?.call : null;
         if (!call || call.id !== message.id) return this.log("answer for an old offer, ignoring");
-        await call.pc.setRemoteDescription({ type: "answer", sdp: message.sdp });
+        const soundMid = call.media.audio?.mid;
+        await call.pc.setRemoteDescription({ type: "answer", sdp: soundMid ? opusForMusic(message.sdp, soundMid) : message.sdp });
         await call.flushIce();
         this.log(`${this.label(message.from!)}: answer applied`);
         await this.applyDegradation(call);
