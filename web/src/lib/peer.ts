@@ -109,6 +109,7 @@ type RtpVideoStats = {
   framesDropped?: number;
   packetsLost?: number;
   freezeCount?: number;
+  mediaSourceId?: string;
 };
 
 /** Previous counters, so rates cover the last poll interval rather than the whole call. */
@@ -151,6 +152,10 @@ export async function describeVideo(pc: RTCPeerConnection, prev: { current?: Vid
       if (r.freezeCount) parts.push(`freezes ${r.freezeCount}`);
       if (r.framesDropped) parts.push(`dropped ${r.framesDropped}`);
     } else {
+      // Frames the capture delivered vs frames encoded (the fps above): a low capture
+      // rate means the sharer's screen capture itself is slow (e.g. a game hogging the GPU).
+      const source = stats.get(r.mediaSourceId ?? "") as { framesPerSecond?: number } | undefined;
+      if (source?.framesPerSecond !== undefined) parts.push(`captured ${Math.round(source.framesPerSecond)}fps`);
       if (r.encoderImplementation) parts.push(`encoder ${r.encoderImplementation}${r.powerEfficientEncoder ? " (hw)" : ""}`);
       if (r.qualityLimitationReason && r.qualityLimitationReason !== "none") parts.push(`limited by ${r.qualityLimitationReason}`);
     }

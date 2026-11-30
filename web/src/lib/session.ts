@@ -590,6 +590,8 @@ export class Receiver extends Session {
   private peer: string | null;
   private name: string;
   private wasReplaced = false;
+  private h264Failed = false;
+  private h264DeadPolls = 0;
 
   constructor(code: string, handlers: ReceiverHandlers, options: { name?: string } = {}) {
     super(code, "view", handlers);
@@ -727,8 +729,24 @@ export class Receiver extends Session {
     this.receiverHandlers.onPeerGone?.();
   }
 
+  /**
+   * Firefox H.264 safety net: connected on H.264 but no frame decoded for
+   * H264_DEAD_POLLS stats polls (~10s) means there's no working decoder (usually the
+   * OpenH264 plugin isn't installed yet). Rejoin, and the next answer asks for VP8.
+   */
+  private watchH264(video: string | null): void {
+    if (!isFirefox() || this.h264Failed || !video?.includes("H264")) return;
+    this.h264DeadPolls = /(^| )0fps/.test(video) ? this.h264DeadPolls + 1 : 0;
+    if (this.h264DeadPolls < H264_DEAD_POLLS) return;
+    this.h264Failed = true;
+    this.h264DeadPolls = 0;
+    this.log("codec: H.264 isn't decoding in this Firefox (OpenH264 plugin missing?); reconnecting with VP8");
+    this.retry();
+  }
+
   private async answer(id: string, sdp: string, voiceMid: string | undefined, wantH264: boolean): Promise<void> {
     this.closeCall();
+    this.h264DeadPolls = 0;
     const log = (line: string) => this.log(line);
     const call = this.openCall(id, log, {}, {
       onState: (c) => {
@@ -739,6 +757,7 @@ export class Receiver extends Session {
       },
       onStats: (c) => {
         if (this.call !== c) return;
+        this.watchH264(c.video);
         this.handlers.onPath?.(c.path);
         if (c.video) this.handlers.onVideo?.(c.video);
         if (c.audio) this.handlers.onAudio?.(c.audio);
@@ -774,10 +793,18 @@ export class Receiver extends Session {
       }
     }
     // Firefox lists H.264 even before its OpenH264 plugin is downloaded (black video if
-    // picked) and encodes screens poorly with it, so H.264 is only asked for when
-    // neither side is Firefox.
-    if (wantH264 && !isFirefox()) preferH264(pc, log);
-    else log(`codec: ${wantH264 ? "this browser is" : "sharer is on"} Firefox, keeping the default (VP8)`);
+    // picked), so a Firefox viewer only asks for it when opted in (?h264=1), and drops
+    // back to VP8 if no frame decodes (see watchH264). A Firefox *sharer* always gets VP8:
+    // its H.264 encoder handles screens poorly.
+    const firefoxTrial = isFirefox() && h264OptIn() && !this.h264Failed;
+    if (wantH264 && (!isFirefox() || firefoxTrial)) {
+      preferH264(pc, log);
+      if (firefoxTrial) log("codec: Firefox trying H.264 (opted in); falls back to VP8 if nothing decodes");
+    } else if (isFirefox() && this.h264Failed) {
+      log("codec: H.264 didn't decode here earlier, using VP8");
+    } else {
+      log(`codec: ${wantH264 ? "this browser is" : "sharer is on"} Firefox, keeping the default (VP8)`);
+    }
     await call.flushIce();
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
@@ -786,6 +813,13 @@ export class Receiver extends Session {
     this.setState("connecting");
     log("answer sent");
   }
+}
+
+const H264_DEAD_POLLS = 5;
+
+/** ?h264=1 on a viewer link: let Firefox ask for H.264 so the sharer can encode in hardware. */
+export function h264OptIn(): boolean {
+  return new URLSearchParams(location.search).get("h264") === "1";
 }
 
 // ---- per-tab storage (sessionStorage: each tab is its own viewer) ----

@@ -12,7 +12,8 @@ import { Icon } from "../components/Icon";
 import { TvCode } from "../components/TvCode";
 import { useWakeLock } from "../lib/useWakeLock";
 import { AdmissionOverlay, NameChip } from "../components/Admission";
-import { isAdmissionState } from "../lib/session";
+import { h264OptIn, isAdmissionState } from "../lib/session";
+import { isFirefox } from "../lib/capture";
 import { VoiceControls } from "../components/VoiceControls";
 import { useVoiceChat } from "../lib/useVoiceChat";
 import { readName, saveName } from "../lib/prefs";
@@ -57,7 +58,7 @@ export function View() {
 
   function join(code: string, showCode = false) {
     leave();
-    history.replaceState(null, "", `/view?code=${code}${showCode ? "&tv=1" : ""}`);
+    history.replaceState(null, "", `/view?code=${code}${showCode ? "&tv=1" : ""}${new URLSearchParams(location.search).get("h264") === "1" ? "&h264=1" : ""}`);
     setHosting(showCode);
     if (showCode) log(`showing code ${code} for the computer to enter`);
 
@@ -235,10 +236,32 @@ export function View() {
           entire screen or a browser tab with "Share audio" ticked.
         </p>
       )}
+      {hasVideo && isFirefox() && <H264Hint />}
       {hasVideo && <p className="hint subtle desktop-only">Shortcuts: M mute · F fullscreen · ↑ ↓ volume · + − zoom · 0 fit · double-click for fullscreen</p>}
 
       <Details stats={stats} lines={lines} />
     </Shell>
+  );
+}
+
+/**
+ * Firefox viewers get VP8 by default, which the sharer's computer encodes in software.
+ * This offers the opt-in H.264 (see h264OptIn in lib/session.ts); reloading with the
+ * param rejoins as the same viewer.
+ */
+function H264Hint() {
+  const on = h264OptIn();
+  const url = new URL(location.href);
+  if (on) url.searchParams.delete("h264");
+  else url.searchParams.set("h264", "1");
+  return on ? (
+    <p className="hint subtle">
+      Using H.264. <a href={url.toString()}>Switch back</a> if the picture stays black or gets worse.
+    </p>
+  ) : (
+    <p className="hint subtle">
+      Choppy in Firefox? <a href={url.toString()}>Try H.264</a>: lighter on the sharer's computer.
+    </p>
   );
 }
 
