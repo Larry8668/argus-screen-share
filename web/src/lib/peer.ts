@@ -293,3 +293,28 @@ function join(params: Record<string, string>): string {
     .map(([k, v]) => `${k}=${v}`)
     .join(";");
 }
+
+
+/**
+ * Can this browser encode H.264 in hardware for WebRTC? H.264 only pays off when the GPU
+ * encodes it: a PC without a hardware H.264 encoder falls back to OpenH264, a CPU encoder
+ * that handles screen content badly (bursty output, collapsing bitrate, worse alongside a
+ * game). Asks Media Capabilities (type "webrtc"); `powerEfficient` means hardware.
+ * Browsers that can't answer keep the old behaviour (H.264): Safari always encodes it in
+ * hardware.
+ */
+export async function h264HardwareEncode(log: Logger): Promise<boolean> {
+  const mc = navigator.mediaCapabilities as MediaCapabilities | undefined;
+  if (!mc?.encodingInfo) return true;
+  try {
+    const info = await mc.encodingInfo({
+      type: "webrtc",
+      video: { contentType: "video/H264", width: 1920, height: 1080, bitrate: 4_000_000, framerate: 30 },
+    } as MediaEncodingConfiguration);
+    log(`codec: H.264 encoding here is ${!info.supported ? "unsupported" : info.powerEfficient ? "hardware" : "software only"}`);
+    return info.supported && info.powerEfficient;
+  } catch (err) {
+    log(`codec: couldn't check H.264 encoding (${(err as Error).message}); assuming hardware`);
+    return true;
+  }
+}

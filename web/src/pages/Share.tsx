@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { generateCode, isValidCode, normalizeCode } from "../lib/code";
 import { canCapture, captureSoundInput, captureStream, noScreenAudioReason, tuneTrack, unavailableReason, type Source, type Tuning } from "../lib/capture";
 import { Sender, stateText, type PeerState } from "../lib/session";
+import { h264HardwareEncode } from "../lib/peer";
 import { useLog } from "../lib/useLog";
 import { Shell } from "../components/Shell";
 import { toneOf } from "../lib/tone";
@@ -165,6 +166,7 @@ export function Share() {
     // Screen starts tuned for text; camera is always motion.
     const degradation = await prepare(stream, chosen, "text");
 
+    const h264 = await h264HardwareEncode(log);
     const sender = new Sender(code, stream, {
       log,
       onState: setState,
@@ -173,7 +175,7 @@ export function Share() {
       onAudio: setAudioInfo,
       onViewers: setViewers,
       onVoiceTrack: voice.onVoiceTrack,
-    }, { voice: true, private: privateRoom, drop: chatRef.current?.key });
+    }, { voice: true, private: privateRoom, drop: chatRef.current?.key, h264 });
     await sender.setDegradation(degradation);
     voice.bind(sender);
     // Starting the share was a click, so viewers' voices may play from now on.

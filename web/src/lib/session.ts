@@ -245,6 +245,8 @@ interface Viewer {
   name: string;
   call: Call | null;
   pending: boolean;
+  /** This viewer's call fell back to software H.264; offer VP8 from now on. */
+  noH264?: boolean;
 }
 
 export interface SenderOptions {
@@ -254,6 +256,8 @@ export interface SenderOptions {
   private?: boolean;
   /** Stream chat secret (base64url) handed to each viewer inside its offer. */
   drop?: string;
+  /** H.264 is hardware-encoded here (see h264HardwareEncode); otherwise viewers get VP8. */
+  h264?: boolean;
 }
 
 export class Sender extends Session {
@@ -264,6 +268,7 @@ export class Sender extends Session {
   private readonly senderHandlers: SenderHandlers;
   private readonly withVoice: boolean;
   private dropKey: string | undefined;
+  private readonly h264: boolean;
   // A stream of its own for the voice track, so it never shares an msid with the screen.
   private readonly voiceStream = new MediaStream();
   private readonly viewers = new Map<string, Viewer>();
@@ -281,6 +286,7 @@ export class Sender extends Session {
     this.withVoice = options.voice ?? false;
     this.privateRoom = options.private ?? false;
     this.dropKey = options.drop;
+    this.h264 = options.h264 ?? true;
   }
 
   protected calls(): Call[] {
@@ -391,6 +397,19 @@ export class Sender extends Session {
     }
   }
 
+  /**
+   * Safety net for the hardware check: if a viewer's H.264 ends up on OpenH264 (software)
+   * anyway, re-offer that viewer once with VP8. Costs that viewer a second of picture.
+   */
+  private watchEncoder(peer: string, call: Call): void {
+    const viewer = this.viewers.get(peer);
+    if (!viewer || viewer.call !== call || viewer.noH264 || !call.video) return;
+    if (!/\bH264\b/.test(call.video) || !/encoder OpenH264/i.test(call.video)) return;
+    viewer.noH264 = true;
+    this.log(`${this.label(peer)}: H.264 is being encoded in software (OpenH264); switching this viewer to VP8`);
+    void this.offer(peer);
+  }
+
   /** Private room: let a knocking viewer in. Remembered for this room in this tab. */
   async admit(peer: string): Promise<void> {
     const viewer = this.viewers.get(peer);
@@ -483,7 +502,13 @@ export class Sender extends Session {
     viewer.call?.close();
     const label = this.label(peer);
     const log = (line: string) => this.log(`${label}: ${line}`);
-    const call = this.openCall(crypto.randomUUID(), log, { to: peer }, { onState: () => this.onCallState(peer, call), onStats: () => this.update() });
+    const call = this.openCall(crypto.randomUUID(), log, { to: peer }, {
+      onState: () => this.onCallState(peer, call),
+      onStats: () => {
+        this.watchEncoder(peer, call);
+        this.update();
+      },
+    });
     viewer.call = call;
     viewer.pending = false;
 
@@ -523,7 +548,7 @@ export class Sender extends Session {
       voiceMid: call.voice?.mid ?? undefined,
       screenAudio: !!audio,
       // Firefox's H.264 encoder (software OpenH264) adapts badly to the network; let it use VP8.
-      preferH264: !isFirefox(),
+      preferH264: !isFirefox() && this.h264 && !viewer.noH264,
       drop: this.dropKey,
     });
     log("offer sent");
@@ -827,7 +852,7 @@ export class Receiver extends Session {
     } else if (isFirefox() && this.h264Failed) {
       log("codec: H.264 didn't decode here earlier, using VP8");
     } else {
-      log(`codec: ${wantH264 ? "this browser is" : "sharer is on"} Firefox, keeping the default (VP8)`);
+      log(wantH264 ? "codec: this browser is Firefox, keeping the default (VP8)" : "codec: sharer asked for VP8 (no hardware H.264 there, or Firefox)");
     }
     await call.flushIce();
     const answer = await pc.createAnswer();
