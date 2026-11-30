@@ -30,6 +30,8 @@
 - **TV friendly**: the TV shows a code and a QR, you type it on the computer. No remote typing.
 - **Private rooms**: viewers give a name and wait for you to let them in.
 - **Phone as a mic** for a computer without one.
+- **Drop**: send text, links and files (up to 25 MB) between any devices, encrypted, gone
+  when time's up. Every screen share also gets a chat built on it.
 - Zoom, fit/fill, rotate (phones), picture-in-picture, volume boost to 300%, data saver,
   installable as an app.
 
@@ -87,6 +89,24 @@
    Windows, BlackHole on Mac). The [`/setup`](https://argus.arry8668.workers.dev/setup)
    page walks through it.
 
+**Drop text and files**
+1. Open [`/drop`](https://argus.arry8668.workers.dev/drop), pick how long it lasts (10 min,
+   1 hour, 24 hours) and who can open it, then **Start drop**.
+2. On the other device, open the link or scan the QR. Type, paste, or drag files in.
+
+| Who can open it | How others join | Notes |
+| --- | --- | --- |
+| **Link** (default) | Link or QR | The key is in the link's `#` part, which browsers never send to a server. |
+| **Passcode** | Code + passcode | The key is derived from the passcode (PBKDF2, 200,000 rounds). |
+| **Open** | Code only | Anyone who has the code can read it. Fine for sending a link to yourself. |
+
+While sharing a screen, the **Chat** panel works the same way for the sharer and everyone
+let in. It ends, and is deleted, when the share stops.
+
+> Items are encrypted in your browser and held on Cloudflare until the session ends, then
+> deleted. The server cannot read them. Open (code-only) sessions and stream chat are
+> weaker: the code or the stream's signaling is enough to read them.
+
 Something off? Open **Connection details → Report a problem** on either side. It sends
 the connection log (never video, audio or IP addresses) and shows a report ID.
 
@@ -142,6 +162,13 @@ flowchart LR
 - Links survive network blips: the room connection reconnects on its own, and a live call
   isn't dropped while it does.
 
+- **Drop** is store-and-forward, not peer to peer: one Durable Object per session keeps
+  the encrypted items in its SQLite storage (text over a WebSocket, files over HTTP in
+  1 MB chunks) and deletes everything when the session ends. Browsers encrypt with
+  AES-GCM; the key never leaves them (a hash of a separate access token is all the server
+  holds). A ledger object keeps all sessions together under 4 GB so the free plan's 5 GB
+  can't fill up. Caps: 25 MB per file, 100 MB and 200 items per session, 10 devices.
+
 Everything runs on free tiers (Cloudflare Workers, Durable Objects, ExpressTURN).
 
 ## Develop
@@ -156,6 +183,15 @@ npm run deploy         # build + wrangler deploy
 npm run check:relay    # signaling checks against the live Worker
 node scripts/relay-check.mjs localhost:5173   # same, against npm run dev
 npm run reports        # list problem reports (R-XXXXXX to read one)
+```
+
+Drop checks run against a local Worker with test-only switches (short lifetimes, a small
+storage budget); see the top of `scripts/drop-check.mjs`:
+
+```sh
+npm run build
+npx wrangler dev --port 8799 --persist-to /tmp/drop-check --var DROP_TEST:1 --var DROP_BUDGET_BYTES:115343360
+npm run check:drop
 ```
 
 Needs Node 20+ and a Cloudflare account (`npx wrangler login`).
@@ -178,18 +214,21 @@ web/
 ├── worker/
 │   ├── index.ts        Routes: /api/health, /api/ice, /api/room/:code/ws, /api/report(s)
 │   ├── room.ts         RoomDO: per-room signaling relay (up to 4 viewers) + logs
+│   ├── drop.ts         DropDO: one Drop session (encrypted items, files in chunks, expiry)
+│   ├── drop-ledger.ts  DropLedgerDO: keeps all Drop sessions under the storage budget
 │   └── reports.ts      ReportsDO: problem reports in SQLite, kept 30 days
 ├── src/
-│   ├── pages/          Home, Share, View, Mic, Listen, Setup
+│   ├── pages/          Home, Share, View, Drop, Mic, Listen, Setup
 │   ├── components/     Player, RoomCard, ViewerList, SoundInput, TvCode, QrCode, Details…
 │   └── lib/
 │       ├── session.ts  Sender (one call per viewer) and Receiver
 │       ├── call.ts     One RTCPeerConnection: ICE, stats, diagnostics
 │       ├── signaling.ts  WebSocket client with auto-reconnect
 │       ├── capture.ts  Screen, camera and sound-input capture
+│       ├── drop/       Drop: limits, crypto (WebCrypto), client, React hook
 │       └── …           voice chat, audio boost, auto-tuning, data saver, prefs
 ├── public/             Logo, app icons, manifest
-├── scripts/            relay-check.mjs, reports.mjs
+├── scripts/            relay-check.mjs, drop-check.mjs, reports.mjs
 └── wrangler.jsonc      Worker, assets, Durable Objects
 ```
 

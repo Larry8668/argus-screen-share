@@ -19,12 +19,15 @@
 	"durable_objects": {
 		"bindings": [
 			{ "name": "ROOM", "class_name": "RoomDO" },
-			{ "name": "REPORTS", "class_name": "ReportsDO" }
+			{ "name": "REPORTS", "class_name": "ReportsDO" },
+			{ "name": "DROP", "class_name": "DropDO" },
+			{ "name": "DROP_LEDGER", "class_name": "DropLedgerDO" }
 		]
 	},
 	"migrations": [
 		{ "tag": "v1", "new_sqlite_classes": ["RoomDO"] },
-		{ "tag": "v2", "new_sqlite_classes": ["ReportsDO"] }
+		{ "tag": "v2", "new_sqlite_classes": ["ReportsDO"] },
+		{ "tag": "v3", "new_sqlite_classes": ["DropDO", "DropLedgerDO"] }
 	],
 	"upload_source_maps": true
 	/**

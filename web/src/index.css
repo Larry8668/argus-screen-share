@@ -151,7 +151,7 @@ h2 { margin: 0; font-size: 1.15rem; }
 
 .join-card { max-width: 560px; width: 100%; align-self: center; display: flex; flex-direction: column; align-items: center; gap: .75rem; }
 
-.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; max-width: 760px; width: 100%; align-self: center; }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; max-width: 980px; width: 100%; align-self: center; }
 .choice {
   display: flex; flex-direction: column; align-items: flex-start; gap: .35rem; text-align: left;
   padding: 1.25rem; border-radius: var(--radius); cursor: pointer; font: inherit; color: var(--text); text-decoration: none;
@@ -421,3 +421,18 @@ select.input { cursor: pointer; }
 }
 .warn-box.webrtc-off { margin-bottom: 1rem; align-items: flex-start; line-height: 1.5; }
 .warn-box code { font-family: var(--mono); font-size: .85em; }
+
+/* ---------- watch + stream chat ---------- */
+.watch-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
+.watch-main { min-width: 0; display: flex; flex-direction: column; gap: 1.25rem; }
+.watch-chat[hidden] { display: none; }
+@media (min-width: 1100px) {
+  .watch-layout.has-chat { grid-template-columns: minmax(0, 1fr) 340px; }
+  .watch-layout.has-chat .watch-chat { position: sticky; top: 4.5rem; }
+  .watch-layout.has-chat .drop-panel--chat { height: min(640px, calc(100dvh - 7rem)); }
+}
+.badge-count {
+  min-width: 1.15rem; height: 1.15rem; padding: 0 .3rem; border-radius: 999px; display: inline-grid; place-items: center;
+  background: var(--accent); color: #fff; font-size: .7rem; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.share-main .drop-panel--chat { height: min(460px, 60dvh); }

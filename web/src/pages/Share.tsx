@@ -23,6 +23,9 @@ import { restrictOwnAudioSupported } from "../lib/voice";
 import { readPrivate, savePrivate } from "../lib/prefs";
 import type { ViewerInfo } from "../lib/session";
 import { SoundInput } from "../components/SoundInput";
+import { StreamChat } from "../components/StreamChat";
+import { DropClient, readSession, secretKey, writeSession } from "../lib/drop/client";
+import { fromBase64Url, randomSecret, toBase64Url } from "../lib/drop/crypto";
 
 type Phase = "idle" | "sharing";
 
@@ -53,6 +56,7 @@ export function Share() {
   const [viewers, setViewers] = useState<ViewerInfo[]>([]);
   const [privateRoom, setPrivateRoom] = useState(readPrivate);
   const voice = useVoiceChat(log);
+  const [chat, setChat] = useState<{ client: DropClient; n: number } | null>(null);
 
   const previewRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -137,6 +141,13 @@ export function Share() {
     // Screen starts tuned for text; camera is always motion.
     const degradation = await prepare(stream, chosen, "text");
 
+    // The chat's secret rides in every offer, so only admitted viewers can join it. Kept
+    // per tab, so a reload resumes the same chat (within its 60 s grace).
+    const stored = readSession(secretKey("s", code));
+    const chatSecret = stored ? fromBase64Url(stored) : randomSecret();
+    writeSession(secretKey("s", code), toBase64Url(chatSecret));
+    void openChat(chatSecret);
+
     const sender = new Sender(code, stream, {
       log,
       onState: setState,
@@ -145,7 +156,7 @@ export function Share() {
       onAudio: setAudioInfo,
       onViewers: setViewers,
       onVoiceTrack: voice.onVoiceTrack,
-    }, { voice: true, private: privateRoom });
+    }, { voice: true, private: privateRoom, drop: toBase64Url(chatSecret) });
     await sender.setDegradation(degradation);
     voice.bind(sender);
     // Starting the share was a click, so viewers' voices may play from now on.
@@ -274,7 +285,20 @@ export function Share() {
     senderRef.current?.setPrivate(on);
   }
 
+  async function openChat(secret: Uint8Array<ArrayBuffer>) {
+    try {
+      const { client } = await DropClient.create("s", code, secret, { live: true }, "Host");
+      setChat((c) => ({ client, n: (c?.n ?? 0) + 1 }));
+      log("chat: open for viewers");
+    } catch (err) {
+      log(`chat: couldn't start (${err instanceof Error ? err.message : String(err)}); sharing works without it`);
+    }
+  }
+
   function stop() {
+    // Ending the chat deletes everything in it, for everyone.
+    void chat?.client.end().catch(() => {});
+    setChat(null);
     voice.bind(null);
     setViewers([]);
     senderRef.current?.stop();
@@ -385,6 +409,7 @@ export function Share() {
               </button>
             </div>
           </div>
+          {chat && <StreamChat key={chat.n} client={chat.client} who="sharer" log={log} />}
         </div>
 
         <aside className="share-side">

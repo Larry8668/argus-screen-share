@@ -4,6 +4,7 @@ import { Icon, type IconName } from "../components/Icon";
 
 const ACTIONS: { href: string; icon: IconName; title: string; body: string }[] = [
   { href: "/share", icon: "screen", title: "Share my screen", body: "Get a code, send it to whoever's watching." },
+  { href: "/drop", icon: "drop", title: "Drop files & text", body: "Send links, notes and files between devices. Encrypted, gone when time's up." },
   { href: "/listen", icon: "ear", title: "Phone as a mic", body: "Talk into your phone, hear it on this computer." },
 ];
 

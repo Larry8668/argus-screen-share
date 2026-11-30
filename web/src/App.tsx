@@ -1,3 +1,4 @@
+import { Drop } from "./pages/Drop";
 import { Home } from "./pages/Home";
 import { Listen } from "./pages/Listen";
 import { Mic } from "./pages/Mic";
@@ -17,6 +18,8 @@ export default function App() {
       return <Mic />;
     case "/listen":
       return <Listen />;
+    case "/drop":
+      return <Drop />;
     case "/setup":
       return <Setup />;
     default:
